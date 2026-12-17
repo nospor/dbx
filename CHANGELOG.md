@@ -1,4 +1,36 @@
 
+## [1.1.5] - 2026-12-17
+
+### Features
+
+- *(ai)* Support Claude Code as an AI assistant CLI ([2e65556](https://github.com/nospor/dbx/commit/2e65556dcabe6a505195652f8d3113219a4499cb))
+
+              Add a built-in `claude` profile next to `cursor-agent`, plus two
+            opt-in
+              profile fields it needs:
+
+              - new_session_flag: for CLIs without a create-chat command, dbx
+            generates
+                the session UUID, passes it on the first prompt and resumes it
+            afterwards
+              - prompt_via_stdin: pipe the prompt instead of pointing the CLI at a
+            temp
+                file, which Claude refuses to read outside its working directory
+
+              Record which app owns each session id, so switching selected_app
+            starts a
+              new CLI session instead of resuming another app's id. Include stdout
+            in
+              error messages when the CLI fails.
+
+              Existing configs with an `apps` map need the `claude` profile added by
+            hand
+              (see README).
+
+### Miscellaneous Tasks
+
+- Update CHANGELOG.md for v1.1.4 [skip ci] ([d0399c1](https://github.com/nospor/dbx/commit/d0399c1d9438b9f77c879ca66acb201288f92c10))
+
 ## [1.1.4] - 2026-11-17
 
 ### Bug Fixes
