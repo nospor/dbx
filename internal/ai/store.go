@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/robertn/dbx/internal/config"
 )
 
@@ -22,6 +24,8 @@ type Message struct {
 
 type ChatSession struct {
 	SessionID string    `json:"session_id"`
+	App       string    `json:"app,omitempty"`     // AI app that owns SessionID
+	Started   bool      `json:"started,omitempty"` // SessionID exists in the CLI (apps using NewSessionFlag)
 	Messages  []Message `json:"messages"`
 }
 
@@ -115,9 +119,6 @@ func (s *Store) GetSession(connKey string) *ChatSession {
 
 func (s *Store) EnsureSessionID(connKey string) error {
 	chat := s.GetSession(connKey)
-	if chat.SessionID != "" {
-		return nil
-	}
 
 	if s.Cfg.AI == nil || s.Cfg.AI.SelectedApp == "" {
 		return errors.New("no AI app selected in configuration")
@@ -126,6 +127,23 @@ func (s *Store) EnsureSessionID(connKey string) error {
 	appCfg, ok := s.Cfg.AI.Apps[s.Cfg.AI.SelectedApp]
 	if !ok {
 		return errors.New("selected AI app configuration not found")
+	}
+
+	// A session id is only meaningful to the app that created it. Ids saved before App was
+	// recorded cannot belong to an app that uses NewSessionFlag.
+	usesNewSessionFlag := appCfg.CreateSessionCommand == "" && appCfg.NewSessionFlag != ""
+	if chat.App != s.Cfg.AI.SelectedApp && (chat.App != "" || usesNewSessionFlag) {
+		chat.SessionID = ""
+	}
+	chat.App = s.Cfg.AI.SelectedApp
+	if chat.SessionID != "" {
+		return nil
+	}
+	chat.Started = false
+
+	if usesNewSessionFlag {
+		chat.SessionID = uuid.NewString()
+		return s.Save()
 	}
 
 	// Run create chat command
@@ -233,40 +251,29 @@ func (s *Store) Ask(connKey, prompt string) (string, error) {
 		args = append(args, parts...)
 	}
 
-	// e.g., --resume <chat_id>
-	if appCfg.ResumeSessionFlag != "" && chat.SessionID != "" && chat.SessionID != "default" {
+	// First call of a session we named ourselves, e.g. --session-id <uuid>
+	sessionID := chat.SessionID
+	startsSession := appCfg.CreateSessionCommand == "" && appCfg.NewSessionFlag != "" && !chat.Started
+	if startsSession {
+		args = append(args, strings.Fields(appCfg.NewSessionFlag)...)
+		args = append(args, sessionID)
+	} else if appCfg.ResumeSessionFlag != "" && chat.SessionID != "" && chat.SessionID != "default" {
 		parts := strings.Fields(appCfg.ResumeSessionFlag)
 		args = append(args, parts...)
 		args = append(args, chat.SessionID)
 	}
 
-	// Determine where to create the temporary file (prefer the agent's workdir to avoid sandbox issues)
-	var tempDir string
-	if s.Cfg != nil {
-		if dir, ok, err := s.Cfg.ResolveAIAgentWorkDir(); err == nil && ok && dir != "" {
-			tempDir = dir
-			_ = os.MkdirAll(tempDir, 0o755)
+	stdin := "" // EOF immediately; avoid attaching the TUI's stdin to the child
+	if appCfg.PromptViaStdin {
+		stdin = prompt
+	} else {
+		tmpPath, err := s.writePromptFile(prompt)
+		if err != nil {
+			return "", err
 		}
+		// Pass instructional text pointing to the file instead of the raw prompt string
+		args = append(args, fmt.Sprintf("In file %s there are instructions to do with needed informations.", tmpPath))
 	}
-
-	// Write prompt to a temporary file to avoid "argument list too long" errors when prompt is large
-	tmpFile, err := os.CreateTemp(tempDir, "dbx-ai-prompt-*.txt")
-	if err != nil {
-		return "", fmt.Errorf("create temp file for AI prompt: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-
-	if _, err := tmpFile.WriteString(prompt); err != nil {
-		tmpFile.Close()
-		return "", fmt.Errorf("write AI prompt to temp file: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return "", fmt.Errorf("close temp file: %w", err)
-	}
-
-	// Pass instructional text pointing to the file instead of the raw prompt string
-	instructionalPrompt := fmt.Sprintf("In file %s there are instructions to do with needed informations.", tmpPath)
-	args = append(args, instructionalPrompt)
 
 	cmd := exec.Command(baseCmd, args...)
 	if err := s.applyAIProcessDir(cmd); err != nil {
@@ -274,20 +281,52 @@ func (s *Store) Ask(connKey, prompt string) (string, error) {
 	}
 
 	var outBuf, errBuf bytes.Buffer
-	cmd.Stdin = strings.NewReader("") // EOF immediately; avoid attaching the TUI's stdin to the child
+	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 
-	err = cmd.Run()
-	if err != nil {
-		if errBuf.Len() > 0 {
-			return "", errors.New(errBuf.String())
+	if err := cmd.Run(); err != nil {
+		// The CLI may have registered the id before failing; use a fresh one next time.
+		if startsSession && chat.SessionID == sessionID {
+			chat.SessionID = ""
+			_ = s.Save()
+		}
+		// Some CLIs report failures on stdout, so include both streams.
+		if msg := strings.TrimSpace(errBuf.String() + "\n" + outBuf.String()); msg != "" {
+			return "", errors.New(msg)
 		}
 		return "", err
+	}
+	// The id differs if the chat was cleared while the CLI was running.
+	if startsSession && chat.SessionID == sessionID {
+		chat.Started = true
+		_ = s.Save()
 	}
 
 	response := strings.TrimSpace(outBuf.String())
 	return response, nil
+}
+
+// writePromptFile stores the prompt in a temporary file, which avoids "argument list too long"
+// errors, and returns its path. The agent's workdir is preferred to avoid sandbox issues.
+func (s *Store) writePromptFile(prompt string) (string, error) {
+	var tempDir string
+	if dir, ok, err := s.Cfg.ResolveAIAgentWorkDir(); err == nil && ok && dir != "" {
+		tempDir = dir
+		_ = os.MkdirAll(tempDir, 0o755)
+	}
+	tmpFile, err := os.CreateTemp(tempDir, "dbx-ai-prompt-*.txt")
+	if err != nil {
+		return "", fmt.Errorf("create temp file for AI prompt: %w", err)
+	}
+	if _, err := tmpFile.WriteString(prompt); err != nil {
+		tmpFile.Close()
+		return "", fmt.Errorf("write AI prompt to temp file: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return "", fmt.Errorf("close temp file: %w", err)
+	}
+	return tmpFile.Name(), nil
 }
 
 func (s *Store) applyAIProcessDir(cmd *exec.Cmd) error {

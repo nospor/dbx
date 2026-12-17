@@ -6,7 +6,7 @@ A terminal-based database client written in Go with vim-mode editing, multi-data
 
 - **Databases**: PostgreSQL, MySQL, SQLite, dBase/FoxPro (`.dbf`), MSSQL, MongoDB, OrientDB (via HTTP), Elasticsearch (via REST API)
 - **Three-panel layout**: Explorer | Query Editor | Results — each pane shows **key hints** on the bottom border (long lines truncate if the pane is narrow)
-- **AI assistant** (optional right column, **experimental** for now): chat with a configured CLI (e.g. `cursor-agent`), per connection/database; transcript with **Normal** mode cursor (reverse-video cell like the query editor) and **Insert** for prompts; in Insert, `enter` sends the prompt and `alt+enter` inserts a newline; `enter` in Normal copies the latest AI SQL from a fenced `sql` code block to the query editor; `@` / `#` insert table/column names from schema; **`/results`** sends the prompt together with the results pane’s last successful query and its grid (see **AI Assistant** below)
+- **AI assistant** (optional right column, **experimental** for now): chat with a configured CLI (e.g. `cursor-agent` or `claude`), per connection/database; transcript with **Normal** mode cursor (reverse-video cell like the query editor) and **Insert** for prompts; in Insert, `enter` sends the prompt and `alt+enter` inserts a newline; `enter` in Normal copies the latest AI SQL from a fenced `sql` code block to the query editor; `@` / `#` insert table/column names from schema; **`/results`** sends the prompt together with the results pane’s last successful query and its grid (see **AI Assistant** below)
 - **Vim mode**: Normal and Insert mode with motions (h/j/k/l, w/b, gg/G, dd, etc.)
 - **Multi-query support**: Separate queries by blank lines; execute the one under the cursor
 - **SQL syntax highlighting** via chroma
@@ -75,13 +75,29 @@ Config is stored in `~/.config/dbx/config.json` (UI settings only):
         "session_mode_flag": "--mode ask",
         "resume_session_flag": "--resume",
         "model_flag": "--model"
+      },
+      "claude": {
+        "models_command": "",
+        "models_response_format": "",
+        "create_session_command": "",
+        "session_mode_flag": "-p --tools Read,Grep,Glob --strict-mcp-config",
+        "resume_session_flag": "--resume",
+        "model_flag": "--model",
+        "new_session_flag": "--session-id",
+        "prompt_via_stdin": true
       }
     }
   }
 }
 ```
 
-Omit `ai` to keep defaults. The `apps` map defines named profiles; `selected_app` must match one key. Each profile supplies shell commands and flags dbx uses when spawning the CLI.
+Omit `ai` to keep defaults. The `apps` map defines named profiles; `selected_app` must match one key, which is also the executable dbx runs. Each profile supplies shell commands and flags dbx uses when spawning the CLI. Set **`"selected_app": "claude"`** to use Claude Code; an existing `config.json` that already has an `apps` map needs the `claude` profile above added by hand.
+
+- **`session_mode_flag`** — arguments added to every call. The `claude` profile uses print mode with read-only tools and no MCP servers; add `--model <name>` here to choose a model.
+- **`create_session_command`** — command that prints a new chat id. For CLIs without one, set **`new_session_flag`** instead: dbx generates a UUID, passes it with that flag on the first prompt, and uses **`resume_session_flag`** afterwards.
+- **`prompt_via_stdin`** — when **`true`**, the prompt is piped to the CLI instead of being written to a temporary file (see **AI Assistant** below).
+
+After switching `selected_app`, each chat keeps its visible transcript but starts a new CLI session, so the new app does not know the earlier messages.
 
 - **`query_timeout_seconds`** — default **`30`**. The timeout in seconds for executing database queries. If a query takes longer than this limit, the execution is canceled and a timeout error is displayed in the results pane.
 - **`folder_based`** — default **`false`**. When **`false`**, open query tabs and editor drafts use a single global set (see **Data files**). When **`true`**, tabs and drafts are stored **per startup working directory** (absolute path), so running `dbx` from `/path/to/project-a` restores a different tab set than from `/path/to/project-b`. On-disk files use a `global` entry plus a `by_folder` map of paths; legacy flat files are upgraded when saved. If the key is missing from an older `config.json`, dbx rewrites the file with **`"folder_based": false`**.
@@ -208,7 +224,7 @@ Shown as a **right column** when visible; width is `layout.ai_pane_width_pct` in
 
 By default, dbx sets the configured AI CLI’s **process working directory** to an isolated folder under the cache (see **`disable_agent_workdir`** / **`agent_workdir`** above), not the directory you launched dbx from. Many CLI AI apps keep on-disk session or index state relative to that directory. If you set **`disable_agent_workdir`** to **`true`**, the AI CLI inherits dbx’s cwd again; in that mode, to have the tool **resume** the same internal session that lines up with dbx’s persisted chat id in `~/.cache/dbx/ai_sessions.json`, run dbx from the **same working directory** whenever you use a given connection/database. If you switch launch folders with isolation disabled, the CLI may not honor the stored session id and can behave like a new session internally.
 
-To prevent operating system "argument list too long" errors (which can easily occur when sending large database schemas or results), dbx writes the full outbound prompt to a temporary file (e.g. `dbx-ai-prompt-*.txt`) in the AI agent's working directory. It then passes an instruction to the AI CLI pointing to this file path (e.g., `"In file /path/to/dbx-ai-prompt-*.txt there are instructions to do with needed informations."`). These files are kept in the working directory for history and debugging purposes.
+To prevent operating system "argument list too long" errors (which can easily occur when sending large database schemas or results), dbx writes the full outbound prompt to a temporary file (e.g. `dbx-ai-prompt-*.txt`) in the AI agent's working directory. It then passes an instruction to the AI CLI pointing to this file path (e.g., `"In file /path/to/dbx-ai-prompt-*.txt there are instructions to do with needed informations."`). These files are kept in the working directory for history and debugging purposes. Profiles with **`prompt_via_stdin`** (such as `claude`) pipe the prompt instead and create no file.
 
 | Mode / keys          | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

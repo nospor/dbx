@@ -234,6 +234,14 @@ func defaults() *Config {
 				ResumeSessionFlag:    "--resume",
 				ModelFlag:            "--model",
 			},
+			"claude": {
+				// Print mode with read-only tools and no MCP servers (counterpart of cursor's ask mode).
+				SessionModeFlag:   "-p --tools Read,Grep,Glob --strict-mcp-config",
+				NewSessionFlag:    "--session-id",
+				ResumeSessionFlag: "--resume",
+				ModelFlag:         "--model",
+				PromptViaStdin:    true,
+			},
 		},
 	}
 	if p, err := DefaultAIAgentWorkDir(); err == nil {

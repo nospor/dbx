@@ -48,6 +48,12 @@ type AIAppConfig struct {
 	SessionModeFlag      string `json:"session_mode_flag"`   // e.g. "--mode ask"
 	ResumeSessionFlag    string `json:"resume_session_flag"` // e.g. "--resume"
 	ModelFlag            string `json:"model_flag"`          // e.g. "--model"
+	// NewSessionFlag is for CLIs that take a caller-chosen session UUID on the first call
+	// (e.g. claude "--session-id") instead of having a CreateSessionCommand. Later calls use
+	// ResumeSessionFlag. Ignored when CreateSessionCommand is set.
+	NewSessionFlag string `json:"new_session_flag,omitempty"`
+	// PromptViaStdin pipes the prompt to the CLI instead of pointing it at a temporary file.
+	PromptViaStdin bool `json:"prompt_via_stdin,omitempty"`
 }
 
 type AIConfig struct {
