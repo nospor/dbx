@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -245,5 +246,34 @@ func TestElasticAllTableColumnsAttributesBackingIndices(t *testing.T) {
 	}
 	if byTable["srds-records"]["title"] != "text" {
 		t.Fatalf("ordinary index columns = %#v", byTable["srds-records"])
+	}
+}
+
+func TestFormatElasticErrorHeadline(t *testing.T) {
+	em := map[string]interface{}{
+		"type":        "index_not_found_exception",
+		"reason":      "no such index",
+		"resource.id": "srds-records",
+		"root_cause":  []interface{}{map[string]interface{}{"type": "index_not_found_exception"}},
+	}
+	err := formatElasticError(404, em)
+	first := strings.SplitN(err.Error(), "\n", 2)[0]
+	want := "elasticsearch error (HTTP 404): index_not_found_exception: no such index [srds-records]"
+	if first != want {
+		t.Fatalf("headline = %q, want %q", first, want)
+	}
+	if !strings.Contains(err.Error(), "\"root_cause\"") {
+		t.Fatalf("expected full JSON body after headline, got %q", err.Error())
+	}
+
+	// Resource id already in reason: not duplicated.
+	em2 := map[string]interface{}{"type": "x", "reason": "no such index [foo]", "resource.id": "foo"}
+	if got := elasticErrorHeadline(em2); got != "x: no such index [foo]" {
+		t.Fatalf("headline = %q", got)
+	}
+
+	// Plain string error (older ES).
+	if got := formatElasticError(500, "boom").Error(); got != "elasticsearch error (HTTP 500): boom" {
+		t.Fatalf("string error = %q", got)
 	}
 }

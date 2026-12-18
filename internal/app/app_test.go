@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/robertn/dbx/internal/db"
 	"github.com/robertn/dbx/internal/ui/results"
 	"github.com/robertn/dbx/internal/ui/theme"
@@ -135,5 +136,29 @@ func TestCopyErrorMsg(t *testing.T) {
 	// The statusMsg should contain either "Error message copied" or "Clipboard unavailable"
 	if !strings.Contains(typedM.statusMsg, "Error message") && !strings.Contains(typedM.statusMsg, "Clipboard unavailable") {
 		t.Fatalf("expected status message for error copy, got: %q", typedM.statusMsg)
+	}
+}
+
+func TestSingleLineStatus(t *testing.T) {
+	got := singleLineStatus("Query error: a\n{\n  \"x\": 1\n}", 100)
+	if got != "Query error: a { \"x\": 1 }" {
+		t.Fatalf("got %q", got)
+	}
+	got = singleLineStatus(strings.Repeat("a", 50), 10)
+	if ansi.StringWidth(got) != 10 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("truncation failed: %q", got)
+	}
+}
+
+func TestFirstLine(t *testing.T) {
+	cases := map[string]string{
+		"single":                              "single",
+		"\n  head line  \nrest":               "head line",
+		"elasticsearch error (HTTP 404):\n{}": "elasticsearch error (HTTP 404)",
+	}
+	for in, want := range cases {
+		if got := firstLine(in); got != want {
+			t.Errorf("firstLine(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

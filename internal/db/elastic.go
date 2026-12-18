@@ -274,8 +274,7 @@ func (d *elasticDriver) Query(ctx context.Context, database, sqlStr string) (*Qu
 		var errDoc map[string]interface{}
 		if json.Unmarshal(respBody, &errDoc) == nil {
 			if em, ok := errDoc["error"]; ok {
-				b, _ := json.MarshalIndent(em, "", "  ")
-				return nil, fmt.Errorf("elasticsearch error (HTTP %d):\n%s", resp.StatusCode, b)
+				return nil, formatElasticError(resp.StatusCode, em)
 			}
 		}
 		return nil, fmt.Errorf("elasticsearch error (HTTP %d): %s", resp.StatusCode, respBody)
@@ -285,6 +284,47 @@ func (d *elasticDriver) Query(ctx context.Context, database, sqlStr string) (*Qu
 }
 
 // ---------- internal helpers ----------
+
+// formatElasticError builds an error whose first line is a concise summary
+// ("type: reason [resource]") followed by the full error document, so callers
+// that only have room for one line (e.g. the status bar) still get the gist.
+func formatElasticError(status int, em interface{}) error {
+	if s, ok := em.(string); ok {
+		return fmt.Errorf("elasticsearch error (HTTP %d): %s", status, s)
+	}
+	b, _ := json.MarshalIndent(em, "", "  ")
+	headline := elasticErrorHeadline(em)
+	if headline == "" {
+		return fmt.Errorf("elasticsearch error (HTTP %d):\n%s", status, b)
+	}
+	return fmt.Errorf("elasticsearch error (HTTP %d): %s\n%s", status, headline, b)
+}
+
+// elasticErrorHeadline extracts "type: reason" from an ES error object,
+// appending resource.id when the reason does not already mention it.
+func elasticErrorHeadline(em interface{}) string {
+	obj, ok := em.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	typ, _ := obj["type"].(string)
+	reason, _ := obj["reason"].(string)
+	if typ == "" && reason == "" {
+		return ""
+	}
+	parts := make([]string, 0, 2)
+	if typ != "" {
+		parts = append(parts, typ)
+	}
+	if reason != "" {
+		parts = append(parts, reason)
+	}
+	headline := strings.Join(parts, ": ")
+	if rid, ok := obj["resource.id"].(string); ok && rid != "" && !strings.Contains(reason, rid) {
+		headline += " [" + rid + "]"
+	}
+	return strings.Join(strings.Fields(headline), " ")
+}
 
 func (d *elasticDriver) doRequest(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	u := d.baseURL + path

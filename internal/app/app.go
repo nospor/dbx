@@ -559,7 +559,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.syncIsLoadingWithActiveTab()
 		if qr.Error != "" {
-			cmds = append(cmds, m.setStatus("Query error: "+qr.Error))
+			cmds = append(cmds, m.setStatus("Query error: "+firstLine(qr.Error)))
 		} else {
 			cmds = append(cmds, m.setStatus(""))
 		}
@@ -3152,7 +3152,28 @@ func (m Model) renderStatusBar() string {
 	} else {
 		status = "  [" + m.focus.String() + "]  " + connInfo + " · Commands: space · Focus: e/q/r · Help: ? · Quit: ctrl+c"
 	}
-	return m.theme.StatusBar.Width(m.width).Render(status)
+	return m.theme.StatusBar.Width(m.width).Render(singleLineStatus(status, m.width-m.theme.StatusBar.GetHorizontalFrameSize()))
+}
+
+// singleLineStatus collapses all whitespace (including newlines) into single
+// spaces and truncates to maxW cells, so the status bar never wraps.
+func singleLineStatus(s string, maxW int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if maxW < 1 {
+		return ""
+	}
+	return ansi.Truncate(s, maxW, "…")
+}
+
+// firstLine returns the first non-empty line of s (trimmed), or s trimmed if
+// it has no line breaks. Full multi-line errors are shown in the results pane.
+func firstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return strings.TrimSuffix(t, ":")
+		}
+	}
+	return strings.TrimSpace(s)
 }
 
 func (m Model) renderHelp() string {
